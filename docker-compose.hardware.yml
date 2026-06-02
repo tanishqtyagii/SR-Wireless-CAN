@@ -4,8 +4,11 @@ services:
       FLASH_SIMULATE: "0"
       FLASH_CAN_INTERFACE: "socketcan"
       FLASH_CAN_CHANNEL: "can0"
-      FLASH_REQUIRE_IMD_CONFIRM: "0"
+      FLASH_REQUIRE_IMD_CONFIRM: "1"
       FLASH_DO_ERASE: "1"
+      RUN_SIMULATE: "0"
+      RUN_CAN_INTERFACE: "socketcan"
+      RUN_CAN_CHANNEL: "can0"
     network_mode: host
     ports: []
     cap_add:

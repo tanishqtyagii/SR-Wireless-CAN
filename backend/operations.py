@@ -74,7 +74,7 @@ class OperationManager:
         self._lock = threading.RLock()
         self._imd_event = threading.Event()
 
-    # ── Event loop / broadcasting ────────────────────────────────────────────
+    # Broadcasting for websocket connections
 
     def bind_loop(self, loop: asyncio.AbstractEventLoop) -> None:
         self._loop = loop
@@ -143,7 +143,7 @@ class OperationManager:
             return
         self._schedule(self.connections.broadcast(self.build_snapshot()))
 
-    # ── Session helpers ───────────────────────────────────────────────────────
+    # Session helpers
 
     def touch_session(
         self,
@@ -162,7 +162,7 @@ class OperationManager:
             metadata=metadata,
         )
 
-    # ── File helpers ──────────────────────────────────────────────────────────
+    # File management helpers
 
     def _validate_hex_payload(self, filename: str, data: bytes) -> None:
         if not filename.lower().endswith(".hex"):
@@ -191,7 +191,7 @@ class OperationManager:
         clean_notes = notes.strip() if notes and notes.strip() else None
         crc32 = crc32_hex(data)
         sha256 = sha256_hex(data)
-        record, _is_new = db.upsert_hex_file(
+        record, is_new = db.upsert_hex_file(
             name=safe_name,
             display_name=clean_display,
             size=len(data),
@@ -202,8 +202,10 @@ class OperationManager:
             uploaded_by_session_id=session.id,
             metadata={"originalFilename": filename},
         )
-        path = self.settings.upload_dir / f"{record['id']}.hex"
-        path.write_bytes(data)
+        stored_name = record.get("storedName") or f"sha_{sha256[:24]}.hex"
+        path = self.settings.upload_dir / stored_name
+        if is_new or not path.exists() or path.stat().st_size != len(data):
+            path.write_bytes(data)
         db.bind_hex_file_storage(record["id"], path.name)
         refreshed = db.get_hex_file(record["id"]) or record
         self._broadcast(file_record=refreshed)
@@ -523,7 +525,7 @@ class OperationManager:
             threading.Thread(target=self._run_worker, args=(ctx,), daemon=True, name=f"flash-{ctx.history_id}").start()
             return {"ok": True, "historyId": ctx.history_id, "state": "flashing"}
 
-    # ── Progress mapping ──────────────────────────────────────────────────────
+    # Relaying progress
 
     def _stage_ranges(self, action: str) -> dict[str, tuple[float, float]]:
         if action == "bootload":
@@ -612,7 +614,7 @@ class OperationManager:
         self._imd_event.clear()
         return self._imd_event.wait(timeout=self.settings.flash_imd_timeout_seconds)
 
-    # ── Completion handling ───────────────────────────────────────────────────
+    # When everything completes
 
     def _finish_success(self, ctx: OperationContext, result: dict[str, Any]) -> None:
         duration_ms = int((time.monotonic() - ctx.started_monotonic) * 1000)

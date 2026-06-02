@@ -7,8 +7,10 @@ import { Dropzone } from "../components/ui/Dropzone";
 import { StatusPill } from "../components/ui/StatusPill";
 import { NameModal } from "../components/ui/NameModal";
 import { FlashHistoryEntry } from "../types";
-import { Panel, PanelHeader, PanelTitle, PanelContent } from "../components/ui/Panel";
+import { Panel, PanelContent, PanelHeader, PanelTitle } from "../components/ui/Panel";
 import { InlineAlert } from "../components/ui/InlineAlert";
+import { AppHeader } from "../components/layout/AppHeader";
+import { RunStartModal } from "../components/runs/RunStartModal";
 
 const LogModal = lazy(() =>
   import("../components/flash/LogModal").then((module) => ({ default: module.LogModal }))
@@ -104,6 +106,7 @@ export default function FlashPage() {
     () => localStorage.getItem(OPERATOR_KEY) ?? ""
   );
   const [logOpen, setLogOpen] = useState(false);
+  const [runStartOpen, setRunStartOpen] = useState(false);
   const [drawerItem, setDrawerItem] = useState<FlashHistoryEntry | null>(null);
   const [drawerLogs, setDrawerLogs] = useState<string[] | undefined>(undefined);
   const replaceNoticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -258,91 +261,75 @@ export default function FlashPage() {
             </svg>
             <h2 className="text-lg font-bold text-red-500">Backend Offline</h2>
             <p className="text-sm text-theme-text-muted leading-relaxed">
-              Cannot reach the Flask server at <span className="font-mono text-theme-text">localhost:5000</span>.<br />
-              Start it with <span className="font-mono text-theme-text">python app.py</span> - the page will reconnect automatically.
+              Cannot reach the backend service.
+              The page will reconnect automatically when it becomes available.
             </p>
           </div>
         </div>
       )}
       
+      <RunStartModal
+        isOpen={runStartOpen}
+        onClose={() => setRunStartOpen(false)}
+        operatorName={operatorName}
+        onStarted={(runId) => {
+          navigate("/runs", { state: { runId } });
+        }}
+      />
+
       {/* Header Row */}
-      <header className="flex justify-between items-center shrink-0">
-        <div className="flex items-center gap-4">
-          <img src="/branding/spartan-logo.png" alt="Spartan Racing" className="h-10 w-auto object-contain" />
-          <nav className="flex items-center gap-1 border border-theme-border bg-theme-panel rounded-full p-1">
+      <AppHeader
+        operatorName={operatorName}
+        onSwitchOperator={() => {
+          localStorage.removeItem(OPERATOR_KEY);
+          setOperatorName("");
+        }}
+        right={(
+          <div className="flex items-center gap-3">
+            <div className="flex items-center gap-3 rounded-full border border-theme-border bg-theme-panel px-3 py-1.5 shadow-sm">
+              <span className="text-xs font-semibold tracking-wide text-theme-text-muted">CURRENT STATE</span>
+              <StatusPill status={vcuState} className="!border-none !bg-transparent !p-0 !text-xs" />
+            </div>
             <button
-              onClick={() => navigate("/")}
-              className={`px-4 py-1 text-xs font-bold tracking-wide rounded-full transition-colors ${
-                location.pathname === "/"
-                  ? "bg-theme-text text-theme-bg"
-                  : "text-theme-text-muted hover:text-theme-text"
-              }`}
+              onClick={() => setRunStartOpen(true)}
+              className="relative flex items-center gap-2 rounded-full border border-theme-border bg-theme-panel px-3 py-1.5 text-xs font-semibold text-theme-text shadow-sm transition-colors hover:bg-theme-panel-hover"
+              title="Start telemetry run"
             >
-              FLASH
-            </button>
-            <button
-              onClick={() => navigate("/library")}
-              className={`px-4 py-1 text-xs font-bold tracking-wide rounded-full transition-colors ${
-                location.pathname === "/library"
-                  ? "bg-theme-text text-theme-bg"
-                  : "text-theme-text-muted hover:text-theme-text"
-              }`}
-            >
-              LIBRARY
-            </button>
-          </nav>
-        </div>
-        <div className="flex items-center gap-3">
-          {operatorName && (
-            <button
-              onClick={() => {
-                localStorage.removeItem(OPERATOR_KEY);
-                setOperatorName("");
-              }}
-              title="Switch operator"
-              className="flex items-center gap-2 border border-theme-border bg-theme-panel hover:bg-theme-panel-hover px-3 py-1.5 rounded-full transition-colors shadow-sm"
-            >
-              <span className="text-xs font-semibold text-theme-text">{operatorName}</span>
-              <svg className="w-3 h-3 text-theme-text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M8.25 9V5.25A2.25 2.25 0 0 1 10.5 3h6a2.25 2.25 0 0 1 2.25 2.25v13.5A2.25 2.25 0 0 1 16.5 21h-6a2.25 2.25 0 0 1-2.25-2.25V15" />
-                <path strokeLinecap="round" strokeLinejoin="round" d="M15 12H3m0 0 3.75-3.75M3 12l3.75 3.75" />
+              <svg className="h-3.5 w-3.5 text-theme-text-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M5.25 5.25v13.5L18.75 12 5.25 5.25Z" />
               </svg>
+              <span>Start Run</span>
             </button>
-          )}
-          <div className="flex items-center gap-3 border border-theme-border bg-theme-panel px-3 py-1.5 rounded-full shadow-sm">
-            <span className="text-xs font-semibold text-theme-text-muted tracking-wide">CURRENT STATE</span>
-            <StatusPill status={vcuState} className="!border-none !bg-transparent !p-0 !text-xs" />
+            <button
+              onClick={() => setLogOpen(true)}
+              className="relative flex items-center gap-2 rounded-full border border-theme-border bg-theme-panel px-3 py-1.5 transition-colors shadow-sm hover:bg-theme-panel-hover"
+              title="View operation log"
+            >
+              <svg className="w-3.5 h-3.5 text-theme-text-muted shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M6.75 7.5l3 2.25-3 2.25m4.5 0h3m-9 8.25h13.5A2.25 2.25 0 0 0 21 18V6a2.25 2.25 0 0 0-2.25-2.25H5.25A2.25 2.25 0 0 0 3 6v12a2.25 2.25 0 0 0 2.25 2.25Z" />
+              </svg>
+              <span className="text-xs font-semibold text-theme-text">Log</span>
+              {(vcuState === "flashing" || vcuState === "bootloading") && (
+                <span className="w-1.5 h-1.5 rounded-full bg-green-400 animate-pulse shrink-0" />
+              )}
+            </button>
+            <button
+              onClick={async () => {
+                if (!window.confirm("Clear all stored files, DBCs, runs, and flash history? This cannot be undone.")) return;
+                await clearAllData();
+                localStorage.removeItem("sr_flash_logs");
+                localStorage.removeItem("sr_flash_history");
+                clearFile();
+                window.location.reload();
+              }}
+              className="rounded-full border border-theme-border px-2.5 py-1.5 text-xs text-theme-text-muted transition-colors hover:text-red-400"
+              title="Clear all local data"
+            >
+              Clear DB
+            </button>
           </div>
-          <button
-            onClick={() => setLogOpen(true)}
-            className="relative flex items-center gap-2 border border-theme-border bg-theme-panel hover:bg-theme-panel-hover px-3 py-1.5 rounded-full transition-colors shadow-sm"
-            title="View operation log"
-          >
-            {/* Terminal icon */}
-            <svg className="w-3.5 h-3.5 text-theme-text-muted shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-              <path strokeLinecap="round" strokeLinejoin="round" d="M6.75 7.5l3 2.25-3 2.25m4.5 0h3m-9 8.25h13.5A2.25 2.25 0 0 0 21 18V6a2.25 2.25 0 0 0-2.25-2.25H5.25A2.25 2.25 0 0 0 3 6v12a2.25 2.25 0 0 0 2.25 2.25Z" />
-            </svg>
-            <span className="text-xs font-semibold text-theme-text">Log</span>
-            {(vcuState === "flashing" || vcuState === "bootloading") && (
-              <span className="w-1.5 h-1.5 rounded-full bg-green-400 animate-pulse shrink-0" />
-            )}
-          </button>
-          <button
-            onClick={async () => {
-              if (!window.confirm("Clear all stored files and flash history? This cannot be undone.")) return;
-              await clearAllData();
-              localStorage.removeItem("sr_flash_logs");
-              localStorage.removeItem("sr_flash_history");
-              clearFile();
-              window.location.reload();
-            }}
-            className="text-xs text-theme-text-muted hover:text-red-400 transition-colors border border-theme-border px-2.5 py-1.5 rounded-full"
-            title="Clear all local data"
-          >
-            Clear DB
-          </button>
-        </div>
-      </header>
+        )}
+      />
 
       {/* Body Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 flex-1 min-h-0 w-full">

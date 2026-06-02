@@ -53,7 +53,7 @@ class FirmwareFlasher:
     def _sleep(seconds: float) -> None:
         time.sleep(seconds)
 
-    # ── Simulation mode ───────────────────────────────────────────────────────
+    # Made entirely for sim testing, returns as if everything succeeds
 
     def _simulate_bootload(self, *, on_event: ProgressCallback) -> None:
         steps = [
@@ -171,7 +171,7 @@ class FirmwareFlasher:
         self._simulate_finalize(on_event=on_event)
         return result
 
-    # ── Actual hardware mode ──────────────────────────────────────────────────
+    # When an actual CAN interface is connected
 
     def _import_flash_stack(self) -> tuple[Any, Any, Any, Any]:
         latest_dir = self.settings.root_dir / "latest"

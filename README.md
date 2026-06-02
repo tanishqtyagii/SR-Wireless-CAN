@@ -1,16 +1,21 @@
 # VCU FastAPI WebSocket Backend
 
-This package replaces the old `runner.py` flow with a long-running FastAPI backend that keeps VCU state, flash history, sessions, uploads, and live progress in SQLite and broadcasts live updates over WebSockets.
+This package keeps the existing wireless-flash workflow and adds a structured DBC merge system plus a live telemetry run system that works across devices through the shared websocket layer.
 
-## What is included
+## Included capabilities
 
-- `main.py` – FastAPI app with REST + WebSocket endpoints
-- `backend/` – operation manager, session logic, concurrency control, progress mapping, hardware/simulated flash orchestration
-- `db/` – upgraded SQLite schema for sessions, files, history, logs, and global VCU state
-- `latest/` – your existing flashing stack, reused by the backend in hardware mode
-- `frontend/web/` – your current frontend source, copied in for reference/integration
+- HEX file upload, flash history, websocket-backed flash status, and a deduped library view with per-flash activity history
+- structured DBC upload/merge flow with conflict resolution
+- generated master DBC persistence in SQLite + on-disk export
+- live run creation with selectable DBC variables and monitor modes:
+  - Table
+  - Graph
+  - Value / condition
+- simulation-mode telemetry replay using the bundled `.trc` CAN trace
+- hardware-mode telemetry capture through `python-can`
+- one-container Docker image that builds the React frontend and serves it from FastAPI
 
-## Run
+## Run locally
 
 ```bash
 pip install -r requirements.txt
@@ -19,115 +24,71 @@ uvicorn main:app --host 0.0.0.0 --port 8000
 
 ## Docker
 
-This package now includes a one-container Docker setup that builds the React frontend and serves it from the same FastAPI container.
-
-### Simulated mode (no CAN hardware)
+### Simulated mode
 
 ```bash
 docker compose up --build
 ```
 
-Then open:
+Open:
 
 - `http://localhost:8000` – frontend
 - `http://localhost:8000/api/health` – backend health
 
-Simulation mode is the default in `docker-compose.yml`, so bootload / boot+flash / flash-only can be tested without a CAN adapter.
+Simulation mode is enabled for both flashing and telemetry runs in the default compose file. Telemetry replay uses the bundled `latest/full_endtoend_2_Friday.trc` trace.
 
-### Hardware mode (real CAN / VCU)
+### Hardware mode
 
-If the host already has a working `can0` interface:
+If the host already exposes a working `can0` interface:
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.hardware.yml up --build
 ```
 
-That override switches `FLASH_SIMULATE=0`, uses host networking, and adds raw/network capabilities so the container can open SocketCAN on the host.
+That override switches both flashing and telemetry capture into hardware mode and grants the container the raw/network capabilities required for SocketCAN access.
 
-### Persisted data
+## Main flows
 
-The compose setup bind-mounts `./db` into `/app/db`, so uploaded HEX files, flash history, sessions, and logs persist across restarts.
+### DBC tab
 
-Default mode is `FLASH_SIMULATE=1` so the backend is testable without CAN hardware.
-Set `FLASH_SIMULATE=0` on the device to use the real VCU flow.
+- upload one or many `.dbc` files at once
+- every upload records the operator/session and upload timestamp
+- identical message definitions are merged automatically
+- compatible additive signal differences are unioned automatically
+- conflicting message definitions are surfaced in a resolution UI
+- the most recently uploaded candidate is indicated in the conflict set
+- once conflicts are resolved, a single master DBC becomes available for download and run selection
+- the master DBC signal catalog is browsable through a bounded search/list window so large signal sets stay responsive
 
-## Main behavior
+### Runs tab / Start Run flow
 
-- real-time multi-client updates over `/ws` or `/api/ws`
-- server-side session tracking with operator name + session cookie
-- first flash request wins; concurrent flash requests are rejected
-- 5-second reflash priority after a flash attempt completes
-- bootload is universal, but still serialized
-- `flash_kernel.py` always runs before flashing
-- `finalization.py` always runs after every flash
-- `flash-only` is only allowed when the VCU state is `bootloaded`
-- `bootload` is blocked once the VCU is already `bootloaded`
-- live progress, phase, IMD wait, and power-cycle state are persisted and broadcast
+- start a run from the Flash page or the Runs page
+- simulation runs loop continuously until they are explicitly stopped when `RUN_SIM_LOOP=1`
+- choose any number of master-DBC signals through live search
+- assign each signal one of three monitor modes:
+  - **Table**: stores the signal time series for later replay
+  - **Graph**: streams the series live and stores it for later reproduction
+  - **Value**: stores whether the configured condition happened, and the first run timestamp where it did
+- only requested CAN signals are decoded/stored during a run
+- all connected users can open the live run and watch the same stream through `/api/ws`
 
 ## Important endpoints
 
-- `GET /api/bootstrap` – full initial snapshot for a client
-- `GET /api/vcu-state` – current persisted VCU state
-- `POST /api/session` – register/update operator name for the session
-- `POST /api/bootload`
-- `POST /api/boot-and-flash`
-- `POST /api/flash-only`
-- `POST /api/imd-confirm`
-- `GET /api/hex-files`
-- `POST /api/hex-files/upload`
-- `GET /api/flash-history`
-- `GET /api/flash-history/{id}/logs`
-
-## WebSocket payloads
-
-The server sends:
-
-- `snapshot` – full current state/history/files
-- `delta` – incremental updates with any of:
-  - `state`
-  - `historyEntry`
-  - `file`
-  - `log`
-  - `error`
-- `imd.confirmed`
-- `session`
-- `pong`
-
-Client messages supported:
-
-- `{ "type": "hello", "operatorName": "Alice" }`
-- `{ "type": "session.update", "operatorName": "Alice" }`
-- `{ "type": "snapshot.get" }`
-- `{ "type": "imd.confirm" }`
-- `{ "type": "action.bootload" }`
-- `{ "type": "ping" }`
-
-## Database fields added
-
-Files now persist:
-
-- upload time
-- last flashed time
-- uploaded by / flashed by
-- file size
-- file notes
-- actual stored file name
-- flash count
-- CRC32 placeholder field
-- SHA-256
-- success/failure status
-
-History now persists:
-
-- action
-- phase
-- progress percent
-- duration
-- operator/session
-- logs in append-only rows
-- error/result metadata
+- `GET /api/bootstrap`
+- `GET /api/health`
+- `GET /api/dbc/bootstrap`
+- `GET /api/dbc/catalog`
+- `POST /api/dbc/upload`
+- `POST /api/dbc/conflicts/{key}/resolve`
+- `GET /api/dbc/master/download`
+- `GET /api/runs/bootstrap`
+- `GET /api/runs/{id}`
+- `POST /api/runs/start`
+- `POST /api/runs/{id}/stop`
 
 ## Notes
 
-- The current frontend source is still polling-based. The backend is already ready for live WebSocket consumption.
-- If you build the frontend into `frontend/web/dist`, the backend will serve it from `/` automatically.
+- The frontend now consumes the real backend websocket instead of only relying on browser-local cross-tab broadcasts.
+- The Library tab groups identical HEX payloads into one stored file record while still surfacing separate flash history entries and recent activity times.
+- Persisted application data lives under `./db` in Docker, including uploaded HEX files, DBC files, runs, logs, and the generated master DBC.
+- Default run simulation speed is controlled by `RUN_SIM_SPEED`.

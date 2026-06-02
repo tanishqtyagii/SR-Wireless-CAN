@@ -107,8 +107,10 @@ INSERT OR IGNORE INTO vcu_state (id, state, updated_at) VALUES (1, 'idle', CURRE
 
 CREATE INDEX IF NOT EXISTS idx_hex_files_uploaded_at ON hex_files(uploaded_at DESC);
 CREATE INDEX IF NOT EXISTS idx_hex_files_crc32 ON hex_files(crc32);
+CREATE INDEX IF NOT EXISTS idx_hex_files_sha256 ON hex_files(sha256);
 CREATE INDEX IF NOT EXISTS idx_flash_history_requested_at ON flash_history(requested_at DESC);
 CREATE INDEX IF NOT EXISTS idx_flash_history_file_id ON flash_history(file_id);
+CREATE INDEX IF NOT EXISTS idx_flash_history_file_requested_at ON flash_history(file_id, requested_at DESC);
 CREATE INDEX IF NOT EXISTS idx_flash_logs_history_line ON flash_logs(history_id, line_no);
 """
 
@@ -237,6 +239,8 @@ def _migrate(conn: sqlite3.Connection) -> None:
         """
     )
     conn.execute("CREATE INDEX IF NOT EXISTS idx_flash_logs_history_line ON flash_logs(history_id, line_no)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_hex_files_sha256 ON hex_files(sha256)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_flash_history_file_requested_at ON flash_history(file_id, requested_at DESC)")
 
     # Backfill requested_at from older timestamp column if needed.
     if "timestamp" in history_cols:
@@ -286,6 +290,48 @@ def _hex_file_row(row: sqlite3.Row | None) -> dict[str, Any] | None:
         "sha256": row["sha256"],
         "metadata": _parse_json(row["metadata_json"]),
     }
+
+def _recent_flash_map(conn: sqlite3.Connection, file_ids: list[str], *, limit_per_file: int = 3) -> dict[str, list[dict[str, Any]]]:
+    if not file_ids:
+        return {}
+    placeholders = ",".join("?" for _ in file_ids)
+    query = f"""
+        SELECT id, file_id, requested_at, started_at, completed_at, status, operator, action, duration_ms
+        FROM (
+            SELECT
+                id,
+                file_id,
+                requested_at,
+                started_at,
+                completed_at,
+                status,
+                operator,
+                action,
+                duration_ms,
+                ROW_NUMBER() OVER (PARTITION BY file_id ORDER BY requested_at DESC) AS rn
+            FROM flash_history
+            WHERE file_id IN ({placeholders})
+        )
+        WHERE rn <= ?
+        ORDER BY requested_at DESC
+    """
+    rows = conn.execute(query, [*file_ids, limit_per_file]).fetchall()
+    payload: dict[str, list[dict[str, Any]]] = {file_id: [] for file_id in file_ids}
+    for row in rows:
+        payload.setdefault(row["file_id"], []).append(
+            {
+                "id": row["id"],
+                "timestamp": row["requested_at"],
+                "requestedAt": row["requested_at"],
+                "startedAt": row["started_at"],
+                "completedAt": row["completed_at"],
+                "status": row["status"],
+                "operator": row["operator"],
+                "action": row["action"],
+                "durationMs": row["duration_ms"],
+            }
+        )
+    return payload
 
 
 def _history_row(row: sqlite3.Row | None, *, include_logs: bool = False) -> dict[str, Any] | None:
@@ -526,13 +572,52 @@ def clear_priority_if_expired(*, conn: sqlite3.Connection | None = None) -> None
 # ── Hex files ────────────────────────────────────────────────────────────────
 
 
-def list_hex_files(limit: int = 250) -> list[dict[str, Any]]:
+def list_hex_files(
+    limit: int = 250,
+    *,
+    include_recent_flashes: bool = False,
+    recent_flash_limit: int = 3,
+) -> list[dict[str, Any]]:
     with _connect() as conn:
         rows = conn.execute(
-            "SELECT * FROM hex_files ORDER BY uploaded_at DESC LIMIT ?",
+            "SELECT * FROM hex_files ORDER BY COALESCE(last_flashed_at, uploaded_at) DESC LIMIT ?",
             (limit,),
         ).fetchall()
-        return [_hex_file_row(row) for row in rows if row is not None]  # type: ignore[list-item]
+        items = [_hex_file_row(row) for row in rows if row is not None]  # type: ignore[list-item]
+        if not include_recent_flashes or not items:
+            return items
+
+        file_ids = [item["id"] for item in items if item and item.get("id")]
+        if not file_ids:
+            return items
+
+        recent_map = _recent_flash_map(conn, file_ids, limit_per_file=recent_flash_limit)
+        for item in items:
+            item["recentFlashes"] = recent_map.get(item["id"], [])
+        return items
+
+
+
+def list_hex_library_files(limit: int = 2000, *, recent_history_limit: int = 4) -> list[dict[str, Any]]:
+    with _connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM hex_files ORDER BY COALESCE(last_flashed_at, uploaded_at) DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+        items = [_hex_file_row(row) for row in rows if row is not None]  # type: ignore[list-item]
+        if not items:
+            return items
+
+        file_ids = [item["id"] for item in items if item and item.get("id")]
+        if not file_ids:
+            return items
+
+        recent_map = _recent_flash_map(conn, file_ids, limit_per_file=recent_history_limit)
+        for item in items:
+            recent_history = recent_map.get(item["id"], [])
+            item["recentHistory"] = recent_history
+            item["recentFlashes"] = recent_history
+        return items
 
 
 def get_hex_file(file_id: str) -> dict[str, Any] | None:
@@ -558,7 +643,12 @@ def upsert_hex_file(
     lookup_name = (display_name or name).strip() or name
     with transaction() as conn:
         existing: sqlite3.Row | None = None
-        if crc32:
+        if sha256:
+            existing = conn.execute(
+                "SELECT * FROM hex_files WHERE sha256 = ? AND size = ? LIMIT 1",
+                (sha256, size),
+            ).fetchone()
+        elif crc32:
             existing = conn.execute(
                 "SELECT * FROM hex_files WHERE crc32 = ? AND size = ? LIMIT 1",
                 (crc32, size),

@@ -13,7 +13,7 @@ def _u32_be(x: int) -> list[int]:
     return [(x >> 24) & 0xFF, (x >> 16) & 0xFF, (x >> 8) & 0xFF, x & 0xFF]
 
 
-# ── Bootload ─────────────────────────────────────────────────────────────────
+# Bootloading protocol
 
 def bootload_with_progress(ctrl: Any, *, on_event: ProgressCallback, timeout_error: type[Exception]) -> dict[str, Any]:
     session_token = ctrl.session_token
@@ -106,7 +106,7 @@ def bootload_with_progress(ctrl: Any, *, on_event: ProgressCallback, timeout_err
     return {"status": "success"}
 
 
-# ── Flash hex ────────────────────────────────────────────────────────────────
+# Flashing a file, running flash_kernel and finalization
 
 def flash_hex_with_progress(
     ctrl: Any,
@@ -292,7 +292,7 @@ def calculate_0x0C_frames(ih: Any, length: int) -> list[list[int]]:
     return frames
 
 
-# ── Finalization ──────────────────────────────────────────────────────────────
+# Always runs after a flash
 
 def finalize_with_progress(ctrl: Any, *, on_event: ProgressCallback) -> dict[str, Any]:
     send_can = ctrl.send_can

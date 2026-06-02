@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Node / frontend build
+node_modules/
+frontend/web/dist/
+
+# Runtime DB data (db/*.py modules are tracked; data is not)
+db/*.db
+db/*.db-*
+db/uploads/
+db/dbcs/
+db/master/
+
+# OS / IDE
+.DS_Store
+.idea/

@@ -167,14 +167,13 @@ export function useVcuApp() {
 
     livePollRef.current = window.setInterval(async () => {
       try {
-        const data = await fetchFlashLogs(activeHistoryId);
-        const allLines: string[] = data.logs ?? [];
-        const newLines = allLines.slice(lastOpLogCountRef.current);
+        const data = await fetchFlashLogs(activeHistoryId, { afterLineNo: lastOpLogCountRef.current });
+        const newLines = data.lines ?? [];
         if (newLines.length > 0) {
-          const merged = savePersistedLogs([...accumulatedLogsRef.current, ...newLines]);
+          const merged = savePersistedLogs([...accumulatedLogsRef.current, ...newLines.map((entry) => entry.line)]);
           accumulatedLogsRef.current = merged;
           _persistedLogs = merged;
-          lastOpLogCountRef.current = allLines.length;
+          lastOpLogCountRef.current = newLines[newLines.length - 1]?.lineNo ?? lastOpLogCountRef.current;
           setLiveLogs(merged);
         }
 

@@ -1,7 +1,10 @@
 import { useEffect } from "react";
 import { Route, Routes } from "react-router-dom";
+import { ensureWebsocket } from "./services/ws";
+import DbcPage from "./routes/DbcPage";
 import FlashPage from "./routes/FlashPage";
 import LibraryPage from "./routes/LibraryPage";
+import RunsPage from "./routes/RunsPage";
 
 function App() {
   useEffect(() => {
@@ -14,6 +17,7 @@ function App() {
     applyTheme(mediaQuery.matches);
     const handler = (event: MediaQueryListEvent) => applyTheme(event.matches);
     mediaQuery.addEventListener("change", handler);
+    ensureWebsocket();
     return () => mediaQuery.removeEventListener("change", handler);
   }, []);
 
@@ -22,6 +26,8 @@ function App() {
       <Routes>
         <Route path="/" element={<FlashPage />} />
         <Route path="/library" element={<LibraryPage />} />
+        <Route path="/dbc" element={<DbcPage />} />
+        <Route path="/runs" element={<RunsPage />} />
       </Routes>
     </div>
   );
