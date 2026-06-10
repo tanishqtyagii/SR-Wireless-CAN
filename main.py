@@ -658,3 +658,8 @@ else:
         return PlainTextResponse(
             "VCU backend is running. Build the frontend and place it in frontend/web/dist to serve it here."
         )
+
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run("main:app", host="0.0.0.0", port=5000, reload=True, log_level="info")
