@@ -1,5 +1,2 @@
-fastapi>=0.110
-uvicorn[standard]>=0.29
-python-multipart>=0.0.9
 python-can>=4.3
 intelhex>=2.3

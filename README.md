@@ -1,94 +1,62 @@
-# VCU FastAPI WebSocket Backend
+# SR-FLASHING-BASE
 
-This package keeps the existing wireless-flash workflow and adds a structured DBC merge system plus a live telemetry run system that works across devices through the shared websocket layer.
+The stripped-down flashing core for the VCU (TTC-060). It is the shared baseline for the two tools that fork from it: a macOS flashing app, and the CI/CD flashing pipeline, where a Raspberry Pi on the car flashes the VCU when the release server tells it to.
 
-## Included capabilities
+The old Pi-hosted web flasher (FastAPI + React + DB on the AP network) is **not** here. It is preserved as-is at the `web-flasher-final` tag.
 
-- HEX file upload, flash history, websocket-backed flash status, and a deduped library view with per-flash activity history
-- structured DBC upload/merge flow with conflict resolution
-- generated master DBC persistence in SQLite + on-disk export
-- live run creation with selectable DBC variables and monitor modes:
-  - Table
-  - Graph
-  - Value / condition
-- simulation-mode telemetry replay using the bundled `.trc` CAN trace
-- hardware-mode telemetry capture through `python-can`
-- one-container Docker image that builds the React frontend and serves it from FastAPI
+## What's in here
 
-## Run locally
+- `latest/` – the flashing core
+  - `CAN_controller.py` – python-can transport (`send_can`, `VCU_response`, `heartbeat`) plus the TTC math (`ttc_crc32`, `enc32`/`dec32`, `magic_seed_checksum`, `pack_time`)
+  - `bootloader.py` – catches the VCU in its bootloader across a power cycle (`01 FF` spam), then does the `0x14`/`0x17` handshake
+  - `flash_kernel.py` – uploads the RAM flash kernel to `0xE00000` and starts it (`0E 01 00 E0 16 3A`)
+  - `return_header.py` – builds this session's 0x80-byte APDB header (timestamps, CRCs, CRC seed)
+  - `hex_transfer.py` – erases (`0x0C`), streams each 0x8000 block into RAM at `0xE08000` (`0x05`, with a `0x02` ack every 11 frames), then commits it to flash (`0x0B`)
+  - `finalization.py` – post-flash checks and logout
+  - `runner.py` – end-to-end entry point
+  - `231_80kw.hex`, `full_endtoend_2_Friday.trc` – reference firmware and an official TTC tool trace of it being flashed
+  - `8080screwyou.hex` is an empty (0-byte) file in git
+
+## Run
+
+On a Linux host with SocketCAN (e.g. the Pi):
 
 ```bash
 pip install -r requirements.txt
-uvicorn main:app --host 0.0.0.0 --port 8000
+sudo ip link set can0 up type can bitrate 500000
+cd latest
+python runner.py
 ```
 
-## Docker
+`runner.py` flashes the file named in `file = ...`. Power-cycle the VCU when the console tells you to.
 
-### Simulated mode
+## Protocol notes
 
-```bash
-docker compose up --build
-```
+Everything below was checked against the official TTC tool traces.
 
-Open:
+- **CAN IDs and framing**
+  - `0x001` carries PC → VCU requests and `0x002` carries VCU → PC replies, at 500 kbit/s.
+  - Byte 2 of every command is the node number (`0x01`); `0xFF` is broadcast.
+  - `14 01` returns the VCU's serial number (`81 16 92 AE` on our unit, currently hardcoded as `session_token`).
+- **Session keys.** All of them come from one 32-bit seed `S`. We use a fixed `S = 0x21E0C023`; the official tool picks a new one every session.
+  - `K = enc32(S)` is used by `0x17`/`0x18`/`0x19` and stored at header `+0x24`.
+  - `K2 = enc32(S + 0x022D255C)`
+  - `ALT = enc32(2*S + 0x7B)`
+- **Image layout.** The image is the 0x80-byte APDB header at `0xC10000`, followed by the app body at `0xC10080`.
+- **CRC.** `ttc_crc32` is a reflected CRC with poly `0xEDB88320`, the seed as given, and no final XOR.
+- **Header check fields:**
+  - `+0x18` = CRC(body, `FFFFFFFF`)
+  - `+0x1C` = CRC(body, `dec32(+0x24)`)
+  - `+0x4C` = CRC(header[0:0x4C])
+  - `+0x60` = `magic_seed_checksum(body)`
+  - `+0x7C` = CRC(header[0:0x7C])
+- **`+0x7C` is not a freshness check.** It never changes between flashes of the same firmware, because `+0x4C` zeroes the CRC register. It equals the value already in the .hex, so on its own it can't prove a fresh header landed.
+- **Measured timings (official tool):**
+  - erase ≈ 1.84 s per 64 KiB
+  - `0x0B` commit ≈ 821 ms per 32 KiB
+  - device-side CRC over the whole body ≈ 44 ms
 
-- `http://localhost:8000` – frontend
-- `http://localhost:8000/api/health` – backend health
+## Branches / tags
 
-Simulation mode is enabled for both flashing and telemetry runs in the default compose file. Telemetry replay uses the bundled `latest/full_endtoend_2_Friday.trc` trace.
-
-### Hardware mode
-
-If the host already exposes a working `can0` interface:
-
-```bash
-docker compose -f docker-compose.yml -f docker-compose.hardware.yml up --build
-```
-
-That override switches both flashing and telemetry capture into hardware mode and grants the container the raw/network capabilities required for SocketCAN access.
-
-## Main flows
-
-### DBC tab
-
-- upload one or many `.dbc` files at once
-- every upload records the operator/session and upload timestamp
-- identical message definitions are merged automatically
-- compatible additive signal differences are unioned automatically
-- conflicting message definitions are surfaced in a resolution UI
-- the most recently uploaded candidate is indicated in the conflict set
-- once conflicts are resolved, a single master DBC becomes available for download and run selection
-- the master DBC signal catalog is browsable through a bounded search/list window so large signal sets stay responsive
-
-### Runs tab / Start Run flow
-
-- start a run from the Flash page or the Runs page
-- simulation runs loop continuously until they are explicitly stopped when `RUN_SIM_LOOP=1`
-- choose any number of master-DBC signals through live search
-- assign each signal one of three monitor modes:
-  - **Table**: stores the signal time series for later replay
-  - **Graph**: streams the series live and stores it for later reproduction
-  - **Value**: stores whether the configured condition happened, and the first run timestamp where it did
-- only requested CAN signals are decoded/stored during a run
-- all connected users can open the live run and watch the same stream through `/api/ws`
-
-## Important endpoints
-
-- `GET /api/bootstrap`
-- `GET /api/health`
-- `GET /api/dbc/bootstrap`
-- `GET /api/dbc/catalog`
-- `POST /api/dbc/upload`
-- `POST /api/dbc/conflicts/{key}/resolve`
-- `GET /api/dbc/master/download`
-- `GET /api/runs/bootstrap`
-- `GET /api/runs/{id}`
-- `POST /api/runs/start`
-- `POST /api/runs/{id}/stop`
-
-## Notes
-
-- The frontend now consumes the real backend websocket instead of only relying on browser-local cross-tab broadcasts.
-- The Library tab groups identical HEX payloads into one stored file record while still surfacing separate flash history entries and recent activity times.
-- Persisted application data lives under `./db` in Docker, including uploaded HEX files, DBC files, runs, logs, and the generated master DBC.
-- Default run simulation speed is controlled by `RUN_SIM_SPEED`.
+- `web-flasher-final` (tag) – last state of the web flasher, before this baseline
+- `SR-FLASHING-BASE` – this baseline. Fork the macOS app and the CI/CD pipeline off it.
