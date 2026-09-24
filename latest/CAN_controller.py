@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import can
 import time
 import errno
@@ -100,7 +102,8 @@ class CANController:
         timeout: float = 100,         # ms
         *,
         debug: bool = False,
-    ) -> bool:
+    ) -> bytes:
+        # returns the matched frame's payload so callers can check status / CRC bytes
         timeout_s = timeout / 1000.0
 
         if data is not None and prefix is not None:
@@ -132,15 +135,15 @@ class CANController:
 
             if target is not None:
                 if payload == target:
-                    return True
+                    return payload
                 continue
 
             if target_prefix is not None:
                 if payload.startswith(target_prefix):
-                    return True
+                    return payload
                 continue
 
-            return True
+            return payload
 
     def heartbeat(self):
         self.send_can(canid=0x001, data=[0x11, 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00], delay=0)
