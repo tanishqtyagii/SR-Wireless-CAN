@@ -7,12 +7,16 @@ The old Pi-hosted web flasher (FastAPI + React + DB on the AP network) is **not*
 ## What's in here
 
 - `latest/` – the flashing core
-  - `CAN_controller.py` – python-can transport (`send_can`, `VCU_response`, `heartbeat`) plus the TTC math (`ttc_crc32`, `enc32`/`dec32`, `magic_seed_checksum`, `pack_time`)
+  - `CAN_controller.py` – python-can transport (`send_can`, `VCU_response`, `heartbeat`, `read_memory`) plus the TTC math (`ttc_crc32`, `enc32`/`dec32`, `magic_seed_checksum`, `pack_time`)
   - `bootloader.py` – catches the VCU in its bootloader across a power cycle (`01 FF` spam), then does the `0x14`/`0x17` handshake
   - `flash_kernel.py` – uploads the RAM flash kernel to `0xE00000` and starts it (`0E 01 00 E0 16 3A`)
   - `return_header.py` – builds this session's 0x80-byte APDB header (timestamps, CRCs, CRC seed)
   - `hex_transfer.py` – erases (`0x0C`), streams each 0x8000 block into RAM at `0xE08000` (`0x05`, with a `0x02` ack every 11 frames), then commits it to flash (`0x0B`)
-  - `finalization.py` – post-flash checks and logout
+  - `finalization.py` – verifies the flash against the header we built, then logs out. The checks:
+    - the VCU's app CRC, seeded from `+0x24`, must equal `+0x1C`
+    - the header read back from flash must equal the header we built
+    - the VCU's header CRC over `0x00..0x7B` must equal `+0x7C`
+    - any mismatch raises `FlashVerificationError`
   - `runner.py` – end-to-end entry point
   - `231_80kw.hex`, `full_endtoend_2_Friday.trc` – reference firmware and an official TTC tool trace of it being flashed
   - `8080screwyou.hex` is an empty (0-byte) file in git

@@ -37,8 +37,8 @@ def main() -> None:
         header = return_header(ctrl, ih)
         flash_hex(ctrl, ih, header, do_flash_kernel=True, do_erase=True)
 
-        # 3) Finalize
-        finalize(ctrl)
+        # 3) Finalize (verifies the flash against the header we built)
+        finalize(ctrl, header)
 
     finally:
         ctrl.close()

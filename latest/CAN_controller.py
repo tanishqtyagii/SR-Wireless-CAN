@@ -155,6 +155,22 @@ class CANController:
         except VCUTimeoutError:
             print("its dead")
 
+    def read_memory(self, addr: int, length: int, timeout: float = 1000) -> bytes:
+        """
+        0x04 read: 04 01 [addr:4 BE] [len:1]
+        The VCU streams the bytes back as 04 01 + up to 6 bytes per frame,
+        e.g. 0x80 bytes = 21 full frames + one 2-byte frame.
+        """
+        if not 0 < length <= 0xFF:
+            raise ValueError(f"0x04 read length must be 1..0xFF, got 0x{length:X}")
+
+        self.send_can(canid=0x001, data=[0x04, 0x01] + list(addr.to_bytes(4, "big")) + [length])
+
+        data = b""
+        while len(data) < length:
+            data += self.VCU_response(canid=0x002, prefix=[0x04, 0x01], timeout=timeout)[2:]
+        return data[:length]
+
     def hex_length(self, ih: IntelHex):
         FLASH_BASE = 0xC10000
         HEADER_SIZE = 0x80
