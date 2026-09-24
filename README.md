@@ -20,6 +20,7 @@ The old Pi-hosted web flasher (FastAPI + React + DB on the AP network) is **not*
   - `runner.py` – end-to-end entry point
   - `231_80kw.hex`, `full_endtoend_2_Friday.trc` – reference firmware and an official TTC tool trace of it being flashed
   - `8080screwyou.hex` is an empty (0-byte) file in git
+  - `tests/` – offline tests (see below)
 
 ## Run
 
@@ -33,6 +34,25 @@ python runner.py
 ```
 
 `runner.py` flashes the file named in `file = ...`. Power-cycle the VCU when the console tells you to.
+
+## Tests
+
+No CAN hardware is needed:
+
+```bash
+cd latest
+python -m unittest discover -s tests -v
+```
+
+- `test_crc_model.py` – checks our CRC, key and header code against what the real VCU replied in the recorded official-tool traces:
+  - `231_80kw.hex`: `full_endtoend_2_Friday.trc`
+  - `tests/fixtures/main_1.hex`: `tests/fixtures/mainfulltrace2_Fri.trc`
+- `test_flash_finalize.py` – runs `return_header` → `flash_hex` → `finalize` unmodified against a fake VCU on python-can's `virtual` bus. It also covers the failures finalize has to catch:
+  - corrupted app byte
+  - corrupted header
+  - stale header from another session
+  - bad header CRC
+  - failed erase/commit
 
 ## Protocol notes
 
